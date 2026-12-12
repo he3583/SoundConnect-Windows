@@ -154,7 +154,7 @@ QLabel#CardTitle {{ font-size: 16px; font-weight: 650; }}
 QLabel#PageTitle {{ font-size: 27px; font-weight: 700; letter-spacing: -.5px; }}
 QLabel#Eyebrow {{ color: {BLUE}; font-size: 11px; font-weight: 700; letter-spacing: 1.4px; }}
 QLabel#Pill {{ background: #E7F5F1; color: #168675; border-radius: 10px; padding: 4px 9px; font-size: 11px; font-weight: 600; }}
-QWidget#Card {{ background: rgba(255,255,255,218); border: 1px solid rgba(255,255,255,245); border-radius: 18px; }}
+QWidget#Card {{ background: rgba(255,255,255,158); border: 1px solid rgba(255,255,255,205); border-radius: 18px; }}
 QPushButton {{ background: #F0F4F8; border: 1px solid transparent; border-radius: 10px; padding: 9px 15px; font-size: 12px; font-weight: 600; }}
 QPushButton:hover {{ background: #E6EEF8; }}
 QPushButton:pressed {{ background: #D9E5F2; }}

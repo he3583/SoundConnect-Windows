@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from .design import BLUE, INK, MUTED, svg_icon
+from .glass import GlassTile
 
 
 class BatteryGauge(QWidget):
@@ -65,6 +66,21 @@ class ModeTile(QPushButton):
     def setChecked(self, checked):
         super().setChecked(checked)
         self._update_style()
+
+
+class LiquidModeTile(QWidget):
+    clicked = Signal()
+
+    def __init__(self, icon: str, title: str, subtitle: str):
+        super().__init__()
+        self.button = GlassTile(title, subtitle, svg_icon(icon, "#59789B", 27))
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.button)
+        self.button.clicked.connect(self.clicked)
+
+    def setChecked(self, checked):
+        self.button.set_selected(checked)
 
 
 class Equalizer(QWidget):

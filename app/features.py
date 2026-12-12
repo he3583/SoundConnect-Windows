@@ -116,8 +116,9 @@ AUTO_POWER_MODES = {
     0x03: "180 分钟",
     0x04: "15 分钟",
     0x05: "关闭",
-    # XM6 firmware 3.1.5 returns this value in the first slot.
-    0x10: "关闭（XM6）",
+    # AutoPowerOffWearingDetectionElements.java:6-13.
+    0x10: "取下耳机后关闭",
+    0x11: "关闭",
 }
 
 CODEC_NAMES = {

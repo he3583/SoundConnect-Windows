@@ -5,7 +5,7 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
@@ -30,12 +30,17 @@ def enable_blur(widget: QWidget) -> bool:
             _fields_ = [(n, ctypes.c_int) for n in ("left", "right", "top", "bottom")]
         margins = MARGINS(-1, -1, -1, -1)
         dwm.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
-        accent = ACCENT_POLICY(4, 2, 0x30FFFFFF, 0)  # ACCENT_ENABLE_ACRYLICBLURBEHIND
+        accent = ACCENT_POLICY(4, 2, 0x40F4F7FC, 0)  # ACCENT_ENABLE_ACRYLICBLURBEHIND
         data = WINDOWCOMPOSITIONATTRIBDATA(19, ctypes.addressof(accent), ctypes.sizeof(accent))
         ok = ctypes.windll.user32.SetWindowCompositionAttribute(hwnd, ctypes.byref(data))
         return bool(ok)
     except Exception:
         return False
+
+
+def acrylic_status(widget: QWidget) -> str:
+    """Return a human-readable result for diagnostics; never affects controls."""
+    return "Windows Acrylic 已启用" if enable_blur(widget) else "Acrylic 不可用，使用本地柔光背景"
 
 
 class AmbientCanvas(QWidget):
@@ -60,7 +65,50 @@ class HeadphoneArt(QWidget):
         super().__init__()
         self._pixmap = None
         self._fallback = False
+        self._rise = 1.0
+        self._tilt = 0.0
+        self._reveal_animation = None
         self.setMinimumHeight(275)
+
+    def get_rise(self):
+        return self._rise
+
+    def set_rise(self, value):
+        self._rise = value
+        self.update()
+
+    def get_tilt(self):
+        return self._tilt
+
+    def set_tilt(self, value):
+        self._tilt = value
+        self.update()
+
+    rise = __import__('PySide6.QtCore', fromlist=['Property']).Property(float, get_rise, set_rise)
+    tilt = __import__('PySide6.QtCore', fromlist=['Property']).Property(float, get_tilt, set_tilt)
+
+    def reveal(self):
+        """Softly rise into place after the physical headset is connected."""
+        if self._reveal_animation is not None:
+            self._reveal_animation.stop()
+        from PySide6.QtCore import QSequentialAnimationGroup
+        self.set_rise(0.0)
+        self.set_tilt(-3.5)
+        self._reveal_animation = QSequentialAnimationGroup(self)
+        rise = QPropertyAnimation(self, b"rise", self)
+        rise.setDuration(1050)
+        rise.setStartValue(0.0)
+        rise.setEndValue(1.0)
+        rise.setEasingCurve(QEasingCurve.OutCubic)
+        self._reveal_animation.addAnimation(rise)
+        tilt = QPropertyAnimation(self, b"tilt", self)
+        tilt.setDuration(1200)
+        tilt.setKeyValueAt(0, -3.5)
+        tilt.setKeyValueAt(.72, .7)
+        tilt.setKeyValueAt(1, 0.0)
+        tilt.setEasingCurve(QEasingCurve.InOutSine)
+        self._reveal_animation.addAnimation(tilt)
+        self._reveal_animation.start()
 
     def set_image(self, path: str) -> None:
         from PySide6.QtGui import QPixmap
@@ -96,10 +144,17 @@ class HeadphoneArt(QWidget):
         p.setBrush(QColor(31, 55, 84, 23))
         p.drawEllipse(QRectF(r.width() * .21, r.height() * .88, r.width() * .58, 20))
         if self._pixmap is not None:
+            reveal = self._rise
             target = self._pixmap.size().scaled(r.width() - 20, r.height() - 15, Qt.KeepAspectRatio)
             x = (r.width() - target.width()) / 2
             y = (r.height() - target.height()) / 2
-            p.drawPixmap(QRectF(x, y, target.width(), target.height()).toRect(), self._pixmap)
+            p.translate(r.center().x(), r.center().y() + (1 - reveal) * 65)
+            p.rotate(self._tilt)
+            p.translate(-r.center().x(), -r.center().y())
+            p.setOpacity(.05 + .95 * reveal)
+            scale = .93 + .07 * reveal
+            w, h = target.width() * scale, target.height() * scale
+            p.drawPixmap(QRectF(x + (target.width()-w)/2, y + (target.height()-h)/2, w, h).toRect(), self._pixmap)
         elif self._fallback:
             self._draw_headphones(p, r)
 

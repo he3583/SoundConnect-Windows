@@ -13,14 +13,13 @@ from PySide6.QtWidgets import (
     QGridLayout, QScrollArea, QSlider, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from . import features, sony_mdr
-from .backdrop import AmbientCanvas, HeadphoneArt, enable_blur
-from .design import (
-    BLUE, MUTED, STYLE, Card, Pill, Toggle, apply_fonts, asset_path, svg_icon,
-)
+from . import experimental, features, sony_mdr
+from .backdrop import AmbientCanvas, HeadphoneArt, acrylic_status, enable_blur
+from .design import BLUE, MUTED, STYLE, Card, Pill, apply_fonts, svg_icon
+from .glass import GlassSwitch, LiquidActionButton
 from .discover import BtDevice, list_devices
 from .protocol_info import COLOURS, product_image
-from .widgets import BatteryGauge, Equalizer, ModeTile, SettingRow
+from .widgets import BatteryGauge, Equalizer, LiquidModeTile, SettingRow
 
 
 PRESET_NAMES = {
@@ -214,8 +213,7 @@ class MainWindow(QMainWindow):
         info.addWidget(self.lbl_sub)
         info.addSpacing(12)
         controls = QHBoxLayout()
-        self.btn_connect = QPushButton("连接耳机")
-        self.btn_connect.setObjectName("Primary")
+        self.btn_connect = LiquidActionButton("连接耳机")
         self.btn_connect.setIcon(svg_icon("bluetooth", "#FFFFFF", 17))
         self.btn_connect.clicked.connect(self.connect_device)
         controls.addWidget(self.btn_connect)
@@ -235,9 +233,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(hero, 1)
         modes = QHBoxLayout()
         modes.setSpacing(12)
-        self.btn_nc = ModeTile("shield", "降噪", "沉浸于每一个音符")
-        self.btn_amb = ModeTile("ambient", "环境音", "听见音乐，也听见世界")
-        self.btn_off = ModeTile("power", "关闭", "自然聆听，纯净如一")
+        self.btn_nc = LiquidModeTile("shield", "降噪", "沉浸于每一个音符")
+        self.btn_amb = LiquidModeTile("ambient", "环境音", "听见音乐，也听见世界")
+        self.btn_off = LiquidModeTile("power", "关闭", "自然聆听，纯净如一")
         for b in self.btn_nc, self.btn_amb, self.btn_off:
             modes.addWidget(b, 1)
         self.btn_nc.clicked.connect(lambda: self.set_mode(0))
@@ -292,11 +290,36 @@ class MainWindow(QMainWindow):
             ("speak", "Speak-to-Chat", "开始说话时自动暂停音乐并开启环境音"),
             ("dsee", "DSEE", "数字声音增强引擎，提升压缩音频的音质"),
         ):
-            toggle = Toggle(title, detail)
+            toggle = GlassSwitch(title, detail)
             toggle.toggled.connect(lambda checked, key=key: self._set_feature(key, int(checked)))
             settings.layout.addWidget(toggle)
             self.feature_toggles[key] = toggle
         v.addWidget(settings)
+        power = Card("电源管理", "自动关机时间，由耳机保存并在离线时生效。")
+        self.power_combo = QComboBox()
+        for value, text in ((0, "5 分钟"), (1, "30 分钟"), (2, "60 分钟"), (3, "180 分钟"), (4, "15 分钟"), (0x10, "取下耳机后关闭"), (0x11, "关闭")):
+            self.power_combo.addItem(text, value)
+        self.power_combo.currentIndexChanged.connect(lambda i: self._set_feature("poweroff", self.power_combo.itemData(i)))
+        power.layout.addWidget(SettingRow("未使用时自动关闭", "根据耳机当前模式调整", self.power_combo))
+        v.addWidget(power)
+        sound2 = Card("空间音频", "360 度声音的上混处理（独立于 EQ）。")
+        self.upmix_combo = QComboBox()
+        for value, text in ((0, "关闭"), (1, "影院"), (2, "音乐"), (4, "标准"), (5, "语音")):
+            self.upmix_combo.addItem(text, value)
+        self.upmix_combo.currentIndexChanged.connect(lambda i: self._set_feature("upmix", self.upmix_combo.itemData(i)))
+        sound2.layout.addWidget(SettingRow("上混模式", "把立体声扩展为空间声场", self.upmix_combo))
+        v.addWidget(sound2)
+        wearing = Card("佩戴状态", "实时读取耳机的佩戴传感器。")
+        self.wearing_state = QLabel("—")
+        self.wearing_state.setObjectName("BodyStrong")
+        wearing.layout.addWidget(self.wearing_state)
+        v.addWidget(wearing)
+        multi = Card("多点连接", "耳机当前记住的已配对设备。")
+        self.multi_state = QLabel("—")
+        self.multi_state.setObjectName("Muted")
+        self.multi_state.setWordWrap(True)
+        multi.layout.addWidget(self.multi_state)
+        v.addWidget(multi)
         voice = Card("语音提示", "独立于音乐音量的耳机语音提示。")
         self.voice_combo = QComboBox()
         for value, text in ((-2, "较低"), (-1, "低"), (0, "标准"), (1, "高"), (2, "较高")):
@@ -323,10 +346,10 @@ class MainWindow(QMainWindow):
         card.layout.addWidget(self.slider_level)
         self.slider_level.valueChanged.connect(lambda n: self.lbl_level.setText(str(n)))
         self.slider_level.sliderReleased.connect(self._apply_level)
-        self.chk_voice = Toggle("专注人声", "在环境音模式下，让对话更清晰")
+        self.chk_voice = GlassSwitch("专注人声", "在环境音模式下，让对话更清晰")
         self.chk_voice.toggled.connect(self._on_voice_toggled)
         card.layout.addWidget(self.chk_voice)
-        self.chk_auto = Toggle("自适应环境音", "根据周围环境，自动调整环境音强度")
+        self.chk_auto = GlassSwitch("自适应环境音", "根据周围环境，自动调整环境音强度")
         self.chk_auto.toggled.connect(self._on_auto_toggled)
         card.layout.addWidget(self.chk_auto)
         self.sens_combo = QComboBox()
@@ -418,6 +441,7 @@ class MainWindow(QMainWindow):
                 self.combo.setCurrentIndex(idx)
         if not self.worker.client.connected:
             self.lbl_sub.setText("连接耳机，享受你的专属声音空间。" if self.devices else "请先在 Windows 设置中配对并连接耳机。")
+            self.lbl_model.setText("发现你的声音")
 
     def connect_device(self):
         if self.worker.client.connected:
@@ -455,6 +479,7 @@ class MainWindow(QMainWindow):
             self._busy = False
             self._update_product_art()
             self._setup_model_ui()
+            self.art.reveal()
             self.refresh_all()
         elif tag == "battery":
             self.gauge.set_state(value.level, value.charging == 1)
@@ -528,6 +553,10 @@ class MainWindow(QMainWindow):
             "speak": features.query_speak_to_chat,
             "dsee": features.query_dsee,
             "voice": features.query_voice_guidance,
+            "poweroff": features.query_auto_power_off,
+            "upmix": experimental.query_upmix_cinema_mode,
+            "wearing_status": experimental.query_wearing_status_live,
+            "multipoint": experimental.query_multipoint_devices,
         }
         for key, fn in queries.items():
             self.worker.submit(f"feature:{key}", lambda fn=fn: fn(self.worker.client))
@@ -551,6 +580,23 @@ class MainWindow(QMainWindow):
             if idx >= 0:
                 self.voice_combo.setCurrentIndex(idx)
             self.voice_combo.setEnabled(value.get("音量") is not None)
+            self._building = False
+        elif key == "upmix":
+            self._building = True
+            idx = self.upmix_combo.findData(value["模式代码"])
+            if idx >= 0:
+                self.upmix_combo.setCurrentIndex(idx)
+            self._building = False
+        elif key == "wearing_status":
+            self.wearing_state.setText(value["状态"])
+        elif key == "multipoint":
+            names = "、".join(f"{d['名称'] or d['mac']}（{d['mac']}）" for d in value["设备"])
+            self.multi_state.setText(f"{value['数量']} 台：{names}")
+        elif key == "poweroff":
+            self._building = True
+            idx = self.power_combo.findData(value["时段一代码"])
+            if idx >= 0:
+                self.power_combo.setCurrentIndex(idx)
             self._building = False
         elif key in self.feature_toggles:
             toggle = self.feature_toggles[key]
@@ -584,6 +630,12 @@ class MainWindow(QMainWindow):
                 return features.query_dsee(c)
             if key == "voice":
                 return features.set_voice_guidance(c, volume=value)
+            if key == "poweroff":
+                current = self.extra_states.get("poweroff", {})
+                features.set_auto_power_off(c, value, current.get("时段二代码", 0))
+                return features.query_auto_power_off(c)
+            if key == "upmix":
+                return experimental.set_upmix_cinema_mode(c, value)
             raise ValueError(key)
         self.worker.submit(f"feature:{key}", job)
 
@@ -726,6 +778,6 @@ def main() -> int:
     apply_fonts(app)
     app.setApplicationName("Sound Connect")
     win = MainWindow()
-    enable_blur(win)
     win.show()
+    win._log("INFO", acrylic_status(win))
     return app.exec()
