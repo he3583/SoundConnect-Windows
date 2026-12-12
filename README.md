@@ -2,9 +2,10 @@
 
 索尼耳机（WH-1000XM6 / XM5）的 Windows 端控制程序。官方 **Sound Connect** 只有 Android / iOS
 版本，本项目直接通过蓝牙 **Classic RFCOMM** 连接耳机的 Sony 私有 Tandem v2 协议，
-在 Windows 上实现电量、降噪 / 环境音、等化器的读取与设置。
+在 Windows 上实现电量、降噪 / 环境音、等化器、播放控制、DSEE 等设置。
+浅色半透明界面，首页按耳机实际返回的型号与颜色显示官方产品图。
 
-![降噪页](docs/screenshots/noise.png)
+![Sound Connect for Windows](docs/screenshots/home.png)
 
 ## 功能
 
@@ -14,11 +15,15 @@
 - 专注人声（Voice Focus）
 - XM6 自动环境音与灵敏度
 - 10 段等化器（XM6）读写，内置预设与手动 / 自定义槽
+- 固件版本与机身颜色识别
+- 播放 / 暂停 / 上一曲 / 下一曲、耳机音量
+- 摘戴自动播放、Speak-to-Chat、DSEE
+- Table 2 语音提示音量（五档，读写后回读确认）
 - 图形界面（PySide6）+ 命令行（`--cli`，支持 `--json` 便于脚本调用）
 
-| 等化器 | 连接日志 |
+| 等化器 | 更多功能 |
 |---|---|
-| ![EQ](docs/screenshots/eq.png) | ![日志](docs/screenshots/log.png) |
+| ![EQ](docs/screenshots/eq.png) | ![更多功能](docs/screenshots/features.png) |
 
 ## 运行
 
@@ -77,7 +82,7 @@ python -m pip install pyinstaller
 
 - 已在 **WH-1000XM6**（协议回复 `30 32`）上完整实测；XM5 的 6 段 EQ 分支已实现但未实机验证。
 - XM4 及更早的 V1 协议（`10 00` / `66 02` / `56 01`）未接入。
-- 音量、播放控制、多点连接管理、固件更新未实现（后两者有风险，不打算做）。
+- 多点连接管理、固件更新、按键自定义未实现；自动关机在 XM6 上写入后读回不变，未提供该开关。
 - 同一时间只能有一个进程持有 RFCOMM 连接，残留实例会导致 `WSA 10048`。
 
 ## 免责声明

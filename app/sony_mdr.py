@@ -28,6 +28,7 @@ SERVICE_V1 = "96CC203E-5068-46AD-B32D-E316F5E069BA"
 
 TYPE_ACK = 0x01
 TYPE_DATA = 0x0C
+TYPE_DATA2 = 0x0E
 
 
 class _SockaddrBth(ctypes.Structure):
@@ -175,6 +176,8 @@ class SonyMdrClient:
         self.protocol_reply = b""
         self.last_error = ""
         self._model = ""
+        self.model_series: Optional[int] = None
+        self.model_color: Optional[int] = None
         # XM6 answers EQ writes on inquired type 0x04 (PRESET_EQ_AND_ERRORCODE),
         # older models on 0x00 (PRESET_EQ). Both are accepted by XM6.
         self.eq_subtype = 0x00
@@ -237,6 +240,7 @@ class SonyMdrClient:
         time.sleep(0.5)  # Sony devices need a short settle time
         self._init_handshake()
         self.device_name = self._query_model_name() or self.device_name
+        self._query_series_and_color()
 
     def _init_handshake(self) -> None:
         last_exc: Optional[Exception] = None
@@ -262,6 +266,18 @@ class SonyMdrClient:
         except Exception:
             pass
         return ""
+
+    def _query_series_and_color(self) -> None:
+        """Read Sony DeviceInfo SERIES_AND_COLOR_INFO (Table 1, V2)."""
+        if len(self.protocol_reply) < 8:
+            return
+        try:
+            reply = self.command(b"\x04\x03", {0x05}, timeout=1.5)
+            if len(reply) >= 4 and reply[1] == 0x03:
+                self.model_series = reply[2]
+                self.model_color = reply[3]
+        except TimeoutError:
+            pass
 
     def close(self) -> None:
         self._running = False
@@ -355,8 +371,18 @@ class SonyMdrClient:
             sock.sendall(frame)
 
     def command(
-        self, payload: bytes, reply_cmds: Iterable[int], timeout: float = 2.0
+        self,
+        payload: bytes,
+        reply_cmds: Iterable[int],
+        timeout: float = 2.0,
+        msg_type: int = TYPE_DATA,
     ) -> bytes:
+        """Send one Tandem frame and wait for a reply by payload first byte.
+
+        ``msg_type`` defaults to Table 1 (0x0C); Table 2 messages use 0x0E.
+        Replies are matched only on ``payload[0]`` so both tables share the
+        same wait path.
+        """
         with self._lock:
             if not self.connected:
                 raise ConnectionError("未连接")
@@ -364,13 +390,18 @@ class SonyMdrClient:
             self._awaiting = set(reply_cmds)
             self._reply = None
             self._ack = None
-            self._write(build_frame(TYPE_DATA, sent_seq, payload))
+            self._write(build_frame(msg_type, sent_seq, payload))
             deadline = time.monotonic() + timeout
             with self._cv:
                 while self._reply is None:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         self._awaiting = None
+                        # The headset may have ACKed a frame it cannot answer
+                        # (unsupported inquired type).  Advance to its ACK seq
+                        # so the next command is not treated as a duplicate.
+                        if self._ack is not None:
+                            self.seq = self._ack
                         raise TimeoutError(
                             f"等待 0x{payload[0]:02X} 回复超时"
                         )
@@ -380,6 +411,12 @@ class SonyMdrClient:
                 self._awaiting = None
             self.seq = self._ack if self._ack is not None else 1 - sent_seq
             return reply
+
+    def command2(
+        self, payload: bytes, reply_cmds: Iterable[int], timeout: float = 2.0
+    ) -> bytes:
+        """Table 2 variant of :meth:`command` (frame type 0x0E)."""
+        return self.command(payload, reply_cmds, timeout=timeout, msg_type=TYPE_DATA2)
 
     # ----------------------------------------------------------------- commands
     def get_battery(self) -> BatteryState:
