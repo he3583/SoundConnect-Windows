@@ -14,12 +14,19 @@ from PySide6.QtWidgets import (
 )
 
 from . import experimental, features, sony_mdr
-from .backdrop import AmbientCanvas, HeadphoneArt, acrylic_status, enable_blur
-from .design import BLUE, MUTED, STYLE, Card, Pill, apply_fonts, svg_icon
-from .glass import GlassSwitch, LiquidActionButton
+from .features import CODEC_NAMES
+from .backdrop import (
+    AmbientCanvas, HeadphoneArt, WindowChrome, apply_window_backdrop,
+    bind_backdrop, refresh_backdrop,
+)
+from .design import Card, Pill, apply_fonts, style, svg_icon
+from .glass import GlassSwitch, LiquidActionButton, LiquidNavButton
 from .discover import BtDevice, list_devices
 from .protocol_info import COLOURS, product_image
-from .widgets import BatteryGauge, Equalizer, LiquidModeTile, SettingRow
+from .theme import THEME
+from .widgets import (
+    BatteryGauge, DeviceRow, Equalizer, KeyValue, LiquidModeTile, SettingRow,
+)
 
 
 PRESET_NAMES = {
@@ -73,24 +80,15 @@ class Worker(QObject):
 
 
 class NavigationButton(QPushButton):
-    def __init__(self, icon: str, label: str):
-        super().__init__(f"    {label}")
-        self.setCheckable(True)
-        self.setIcon(svg_icon(icon, MUTED, 20))
-        self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(45)
-        self.setStyleSheet("""
-            QPushButton { background:transparent;text-align:left;border:none;border-radius:12px;
-                color:#748195;padding:10px 14px;font-size:13px;font-weight:500; }
-            QPushButton:hover { background:rgba(255,255,255,110); }
-            QPushButton:checked { background:rgba(255,255,255,230);color:#1677FF;font-weight:650; }
-        """)
+    """Kept for compatibility; the live sidebar uses LiquidNavButton."""
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Sound Connect")
+        self.setWindowFlag(Qt.FramelessWindowHint, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.resize(1100, 780)
         self.setMinimumSize(980, 690)
         self.devices: list[BtDevice] = []
@@ -112,29 +110,46 @@ class MainWindow(QMainWindow):
         self.worker.state.connect(self._on_state)
         self.worker.start()
         self._build()
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(style())
+        THEME.changed.connect(self._on_theme_changed)
         self.refresh_devices()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
         self.timer.start(8000)
 
     def _build(self):
-        root = AmbientCanvas()
+        shell = QWidget()
+        shell.setObjectName("AppRoot")
+        shell_layout = QVBoxLayout(shell)
+        shell_layout.setContentsMargins(0, 0, 0, 0)
+        shell_layout.setSpacing(0)
+        self.chrome = WindowChrome("Sound Connect")
+        self.chrome.minimize.connect(self.showMinimized)
+        self.chrome.maximize.connect(
+            lambda: self.showNormal() if self.isMaximized() else self.showMaximized())
+        self.chrome.close.connect(self.close)
+        self.chrome.theme.connect(self._cycle_theme)
+        shell_layout.addWidget(self.chrome)
+        self.canvas = AmbientCanvas()
+        bind_backdrop(self.canvas)
+        shell_layout.addWidget(self.canvas, 1)
+        root = self.canvas
         root.setObjectName("AppRoot")
         main = QHBoxLayout(root)
-        main.setContentsMargins(22, 22, 24, 22)
+        main.setContentsMargins(22, 14, 24, 22)
         main.setSpacing(24)
         side = QVBoxLayout()
         side.setSpacing(8)
         brand = QHBoxLayout()
         brand.setSpacing(12)
         logo = QLabel()
-        logo.setPixmap(svg_icon("headphones", "#1D2733", 30).pixmap(30, 30))
+        self.logo = logo
+        logo.setPixmap(svg_icon("headphones", THEME.theme.ink, 30).pixmap(30, 30))
         brand.addWidget(logo)
         titles = QVBoxLayout()
         titles.setSpacing(0)
         name = QLabel("Sound Connect")
-        name.setStyleSheet("font-family:'Segoe UI';font-size:17px;font-weight:700;")
+        name.setObjectName("BrandName")
         titles.addWidget(name)
         sub = QLabel("FOR WINDOWS")
         sub.setObjectName("Eyebrow")
@@ -144,7 +159,7 @@ class MainWindow(QMainWindow):
         side.addSpacing(32)
         self.nav = []
         for i, (icon, title) in enumerate((("home", "首页"), ("sound", "声音控制"), ("sliders", "等化器"), ("sparkle", "更多功能"), ("settings", "设备与日志"))):
-            button = NavigationButton(icon, title)
+            button = LiquidNavButton(icon, title)
             button.clicked.connect(lambda checked=False, i=i: self._navigate(i))
             side.addWidget(button)
             self.nav.append(button)
@@ -152,13 +167,15 @@ class MainWindow(QMainWindow):
         tip = Card(padding=15)
         tip.layout.setSpacing(8)
         icon = QLabel()
-        icon.setPixmap(svg_icon("bluetooth", BLUE, 19).pixmap(19, 19))
+        self.tip_icon = icon
+        icon.setPixmap(svg_icon("bluetooth", THEME.theme.blue, 19).pixmap(19, 19))
         tip.layout.addWidget(icon)
         label = QLabel("将耳机通过 Windows 蓝牙连接，\n剩下的交给我们。")
         label.setObjectName("Muted")
         label.setWordWrap(True)
         tip.layout.addWidget(label)
         side.addWidget(tip)
+        self._build_theme_switch(side)
         version = QLabel("SOUND CONNECT  ·  V2")
         version.setObjectName("Muted")
         side.addWidget(version)
@@ -170,7 +187,8 @@ class MainWindow(QMainWindow):
         self.page_title.setObjectName("PageTitle")
         top.addWidget(self.page_title)
         top.addStretch()
-        self.connection_pill = Pill("●  未连接")
+        self.connection_pill = Pill()
+        self.connection_pill.set_state("idle", "●  未连接")
         top.addWidget(self.connection_pill)
         content.addLayout(top)
         self.pages = QStackedWidget()
@@ -181,8 +199,65 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self._settings_page())
         content.addWidget(self.pages, 1)
         main.addLayout(content, 1)
-        self.setCentralWidget(root)
+        self.setCentralWidget(shell)
         self._navigate(0)
+
+    def _build_theme_switch(self, side):
+        """Explicit light / dark / system switch under the sidebar tip."""
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        self.theme_chips = {}
+        for mode, text in (("light", "浅色"), ("dark", "深色"), ("system", "自动")):
+            chip = QPushButton(text)
+            chip.setObjectName("ThemeChip")
+            chip.setCheckable(True)
+            chip.setCursor(Qt.PointingHandCursor)
+            chip.clicked.connect(lambda checked=False, m=mode: THEME.set_mode(m))
+            row.addWidget(chip, 1)
+            self.theme_chips[mode] = chip
+        side.addLayout(row)
+        self._sync_theme_chips()
+
+    def _sync_theme_chips(self):
+        for mode, chip in self.theme_chips.items():
+            chip.setChecked(mode == THEME.mode)
+
+    def _cycle_theme(self):
+        THEME.cycle()
+        self._log("INFO", f"外观：{THEME.label()}")
+
+    def _on_theme_changed(self):
+        """Repaint everything that caches colours; no widget is rebuilt."""
+        t = THEME.theme
+        self.setStyleSheet(style())
+        self._apply_shell_fallback()
+        refresh_backdrop()
+        self.logo.setPixmap(svg_icon("headphones", t.ink, 30).pixmap(30, 30))
+        self.tip_icon.setPixmap(svg_icon("bluetooth", t.blue, 19).pixmap(19, 19))
+        self.scan_button.setIcon(svg_icon("refresh", t.muted, 16))
+        self.connection_pill.restyle()
+        for tile in (self.btn_nc, self.btn_amb, self.btn_off):
+            tile.restyle()
+        for nav in self.nav:
+            nav.restyle()
+        self._sync_theme_chips()
+        self.chrome.update()
+        for widget in self.findChildren(QWidget):
+            widget.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not getattr(self, "_backdrop_done", False):
+            self._backdrop_done = True
+            self._backdrop_status = apply_window_backdrop(self)
+            if "不可用" in self._backdrop_status:
+                self._solid_shell = True
+                self._apply_shell_fallback()
+
+    def _apply_shell_fallback(self):
+        """No DWM backdrop (or an offscreen grab): paint a solid page colour."""
+        if getattr(self, "_solid_shell", False):
+            self.shell.setStyleSheet(f"QWidget#AppRoot {{ background: {THEME.theme.bg}; }}")
 
     def _scroll(self, content: QWidget) -> QScrollArea:
         scroll = QScrollArea()
@@ -204,7 +279,7 @@ class MainWindow(QMainWindow):
         eyebrow.setObjectName("Eyebrow")
         info.addWidget(eyebrow)
         self.lbl_model = QLabel("发现你的声音")
-        self.lbl_model.setStyleSheet("font-family:'Segoe UI';font-size:28px;font-weight:700;")
+        self.lbl_model.setObjectName("HeroTitle")
         self.lbl_model.setWordWrap(True)
         info.addWidget(self.lbl_model)
         self.lbl_sub = QLabel("连接耳机，享受你的专属声音空间。")
@@ -227,7 +302,7 @@ class MainWindow(QMainWindow):
         info.addStretch()
         row.addLayout(info, 4)
         self.art = HeadphoneArt()
-        self.art._fallback = True
+        self.art.reset()
         row.addWidget(self.art, 6)
         hero.layout.addLayout(row, 1)
         layout.addWidget(hero, 1)
@@ -246,26 +321,43 @@ class MainWindow(QMainWindow):
 
     def _features_page(self):
         host = QWidget()
-        v = QVBoxLayout(host)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(14)
+        grid = QGridLayout(host)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(14)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+
         info = Card("设备信息", "直接从耳机读取，不依赖云端账户。")
-        self.info_labels = {}
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(24)
-        for i, key in enumerate(("设备名称", "固件版本", "机身颜色", "音频与播放")):
-            title = QLabel(key)
-            title.setObjectName("Muted")
-            value = QLabel("—")
-            value.setObjectName("BodyStrong")
-            self.info_labels[key] = value
-            grid.addWidget(title, i // 2 * 2, i % 2)
-            grid.addWidget(value, i // 2 * 2 + 1, i % 2)
-        info.layout.addLayout(grid)
+        self.info_labels: dict[str, KeyValue] = {}
+        fields = QGridLayout()
+        fields.setHorizontalSpacing(24)
+        fields.setVerticalSpacing(14)
+        for i, key in enumerate((
+            "设备名称", "固件版本", "机身颜色", "音频编解码",
+            "连接模式", "语音提示音量",
+        )):
+            kv = KeyValue(key)
+            self.info_labels[key] = kv
+            fields.addWidget(kv, i // 2, i % 2)
+        info.layout.addLayout(fields)
         self.lbl_extra_state = QLabel("连接后自动读取设备支持的设置")
         self.lbl_extra_state.setObjectName("Muted")
         info.layout.addWidget(self.lbl_extra_state)
-        v.addWidget(info)
+        grid.addWidget(info, 0, 0)
+
+        system = Card("系统状态", "固件里存在、官方 App 未暴露的开关，当前仅读取。")
+        self.probe_labels: dict[str, KeyValue] = {}
+        probes = QGridLayout()
+        probes.setHorizontalSpacing(24)
+        probes.setVerticalSpacing(14)
+        for i, key in enumerate(("BGM 模式", "头部手势", "语音助手")):
+            kv = KeyValue(key)
+            self.probe_labels[key] = kv
+            probes.addWidget(kv, i // 2, i % 2)
+        system.layout.addLayout(probes)
+        grid.addWidget(system, 0, 1)
+
         playback = Card("播放控制", "直接控制当前蓝牙音频，不影响系统其他声音设备。")
         self.play_state = QLabel("—")
         self.play_state.setObjectName("Muted")
@@ -273,8 +365,6 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         for action in ("上一曲", "播放", "暂停", "下一曲"):
             b = QPushButton(action)
-            if action in ("上一曲", "下一曲"):
-                b.setIcon(svg_icon("chevron", MUTED, 16))
             b.clicked.connect(lambda checked=False, a=action: self._play(a))
             row.addWidget(b)
         playback.layout.addLayout(row)
@@ -283,7 +373,8 @@ class MainWindow(QMainWindow):
         volume.sliderReleased.connect(lambda: self._set_feature("volume", volume.value()))
         playback.layout.addWidget(SettingRow("耳机音量", "耳机原始音量（0–255）", volume))
         self.feature_controls["volume"] = volume
-        v.addWidget(playback)
+        grid.addWidget(playback, 1, 0)
+
         settings = Card("耳机设置", "所有开关均从耳机读取；写入后立即回读确认。")
         for key, title, detail in (
             ("wearing", "摘下时暂停", "佩戴检测：摘下自动暂停，戴上继续播放"),
@@ -294,42 +385,51 @@ class MainWindow(QMainWindow):
             toggle.toggled.connect(lambda checked, key=key: self._set_feature(key, int(checked)))
             settings.layout.addWidget(toggle)
             self.feature_toggles[key] = toggle
-        v.addWidget(settings)
+        grid.addWidget(settings, 1, 1)
+
         power = Card("电源管理", "自动关机时间，由耳机保存并在离线时生效。")
         self.power_combo = QComboBox()
         for value, text in ((0, "5 分钟"), (1, "30 分钟"), (2, "60 分钟"), (3, "180 分钟"), (4, "15 分钟"), (0x10, "取下耳机后关闭"), (0x11, "关闭")):
             self.power_combo.addItem(text, value)
         self.power_combo.currentIndexChanged.connect(lambda i: self._set_feature("poweroff", self.power_combo.itemData(i)))
         power.layout.addWidget(SettingRow("未使用时自动关闭", "根据耳机当前模式调整", self.power_combo))
-        v.addWidget(power)
+        grid.addWidget(power, 2, 0)
+
         sound2 = Card("空间音频", "360 度声音的上混处理（独立于 EQ）。")
         self.upmix_combo = QComboBox()
         for value, text in ((0, "关闭"), (1, "影院"), (2, "音乐"), (4, "标准"), (5, "语音")):
             self.upmix_combo.addItem(text, value)
         self.upmix_combo.currentIndexChanged.connect(lambda i: self._set_feature("upmix", self.upmix_combo.itemData(i)))
         sound2.layout.addWidget(SettingRow("上混模式", "把立体声扩展为空间声场", self.upmix_combo))
-        v.addWidget(sound2)
+        grid.addWidget(sound2, 2, 1)
+
         wearing = Card("佩戴状态", "实时读取耳机的佩戴传感器。")
         self.wearing_state = QLabel("—")
         self.wearing_state.setObjectName("BodyStrong")
         wearing.layout.addWidget(self.wearing_state)
-        v.addWidget(wearing)
-        multi = Card("多点连接", "耳机当前记住的已配对设备。")
-        self.multi_state = QLabel("—")
-        self.multi_state.setObjectName("Muted")
-        self.multi_state.setWordWrap(True)
-        multi.layout.addWidget(self.multi_state)
-        v.addWidget(multi)
+        grid.addWidget(wearing, 3, 0)
+
         voice = Card("语音提示", "独立于音乐音量的耳机语音提示。")
         self.voice_combo = QComboBox()
         for value, text in ((-2, "较低"), (-1, "低"), (0, "标准"), (1, "高"), (2, "较高")):
             self.voice_combo.addItem(text, value)
         self.voice_combo.currentIndexChanged.connect(lambda i: self._set_feature("voice", self.voice_combo.itemData(i)))
         voice.layout.addWidget(SettingRow("语音提示音量", "五档调节，设置后立即从耳机回读", self.voice_combo))
-        v.addWidget(voice)
+        grid.addWidget(voice, 3, 1)
+
+        multi = Card("多点连接", "耳机当前记住的已配对设备。")
+        self.multi_state = QLabel("—")
+        self.multi_state.setObjectName("Muted")
+        self.multi_state.setWordWrap(True)
+        multi.layout.addWidget(self.multi_state)
+        self.multi_list = QVBoxLayout()
+        self.multi_list.setSpacing(4)
+        multi.layout.addLayout(self.multi_list)
+        grid.addWidget(multi, 4, 0, 1, 2)
+
         # Auto-power-off is omitted on XM6: firmware 3.1.5 acknowledges a
         # write but keeps returning 0x10/0x00, so we do not present it as working.
-        v.addStretch()
+        grid.setRowStretch(5, 1)
         return self._scroll(host)
 
     def _noise_page(self):
@@ -341,7 +441,7 @@ class MainWindow(QMainWindow):
         self.slider_level = QSlider(Qt.Horizontal)
         self.slider_level.setRange(1, 20)
         self.lbl_level = QLabel("20")
-        self.lbl_level.setStyleSheet("font:600 32px 'Segoe UI';color:#1677FF;")
+        self.lbl_level.setObjectName("LevelValue")
         card.layout.addWidget(SettingRow("环境音强度", "1 更安静，20 更清晰", self.lbl_level))
         card.layout.addWidget(self.slider_level)
         self.slider_level.valueChanged.connect(lambda n: self.lbl_level.setText(str(n)))
@@ -405,7 +505,8 @@ class MainWindow(QMainWindow):
         self.combo.setMinimumWidth(300)
         row.addWidget(self.combo, 1)
         scan = QPushButton("重新扫描")
-        scan.setIcon(svg_icon("refresh", MUTED, 16))
+        self.scan_button = scan
+        scan.setIcon(svg_icon("refresh", THEME.theme.muted, 16))
         scan.clicked.connect(self.refresh_devices)
         row.addWidget(scan)
         device.layout.addLayout(row)
@@ -413,7 +514,6 @@ class MainWindow(QMainWindow):
         log = Card("连接日志", "用于排查设备兼容性与协议问题。")
         self.log_view = QTextEdit()
         self.log_view.setReadOnly(True)
-        self.log_view.setStyleSheet("font:11px Consolas;color:#6E7D90;background:#F7F9FC;")
         log.layout.addWidget(self.log_view)
         v.addWidget(log, 1)
         return host
@@ -422,8 +522,7 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(index)
         for i, nav in enumerate(self.nav):
             nav.setChecked(i == index)
-            name = ("home", "sound", "sliders", "sparkle", "settings")[i]
-            nav.setIcon(svg_icon(name, BLUE if i == index else MUTED, 20))
+            nav.restyle()
         self.page_title.setText(("你的耳机", "声音控制", "均衡器", "更多功能", "设备与日志")[index])
 
     def _log(self, direction, text):
@@ -455,7 +554,7 @@ class MainWindow(QMainWindow):
         self.device = dev
         self._busy = True
         self.btn_connect.setEnabled(False)
-        self.connection_pill.setText("●  正在连接")
+        self.connection_pill.set_state("busy", "●  正在连接")
         self.lbl_sub.setText("正在建立安全的蓝牙连接…")
         self._log("INFO", f"连接 {dev.name}")
         def job():
@@ -472,8 +571,7 @@ class MainWindow(QMainWindow):
             self.model = value[0] or (self.device.name if self.device else "")
             self.lbl_model.setText(self.model or "你的耳机")
             self.lbl_sub.setText("已连接 · 随时调整你的聆听体验")
-            self.connection_pill.setText("●  已连接")
-            self.connection_pill.setStyleSheet("background:#E1F5EE;color:#168675;")
+            self.connection_pill.set_state("ok", "●  已连接")
             self.btn_connect.setText("断开连接")
             self.btn_connect.setEnabled(True)
             self._busy = False
@@ -509,12 +607,26 @@ class MainWindow(QMainWindow):
         self.btn_connect.setEnabled(True)
         self._log("ERROR", f"{tag}: {message}")
         if tag == "connect":
-            self.connection_pill.setText("●  连接失败")
+            self.connection_pill.set_state("error", "●  连接失败")
             self.lbl_sub.setText(message)
         elif tag.startswith("extra:"):
             self.lbl_extra_state.setText(f"{tag[6:]} · 当前设备暂不支持")
         elif tag.startswith("feature:"):
-            self.lbl_extra_state.setText(f"{tag[8:]} · {message}")
+            key = tag[8:]
+            target = {
+                "codec": self.info_labels["音频编解码"],
+                "connection_mode": self.info_labels["连接模式"],
+                "bgm": self.probe_labels["BGM 模式"],
+                "head_gesture": self.probe_labels["头部手势"],
+                "voice_assistant": self.probe_labels["语音助手"],
+            }.get(key)
+            if target is not None:
+                # Read-only probes: say plainly that the headset did not answer
+                # instead of leaving a dash the user cannot interpret.
+                target.value.setText("耳机未响应")
+                self._log("WARN", f"{key}: {message}")
+            else:
+                self.lbl_extra_state.setText(f"{key} · {message}")
 
     def _on_state(self, tag, payload):
         if tag != "notify":
@@ -533,10 +645,10 @@ class MainWindow(QMainWindow):
         self._busy = False
         self.btn_connect.setEnabled(True)
         self.btn_connect.setText("连接耳机")
-        self.connection_pill.setText("●  未连接")
-        self.connection_pill.setStyleSheet("")
+        self.connection_pill.set_state("idle", "●  未连接")
         self.lbl_sub.setText("已断开 · 点击按钮重新连接")
         self.gauge.set_state(None)
+        self.art.reset()
 
     def refresh_all(self):
         self.refresh_battery()
@@ -554,9 +666,14 @@ class MainWindow(QMainWindow):
             "dsee": features.query_dsee,
             "voice": features.query_voice_guidance,
             "poweroff": features.query_auto_power_off,
+            "codec": features.query_audio_codec,
+            "connection_mode": features.query_connection_mode,
             "upmix": experimental.query_upmix_cinema_mode,
             "wearing_status": experimental.query_wearing_status_live,
             "multipoint": experimental.query_multipoint_devices,
+            "bgm": experimental.query_bgm_mode,
+            "head_gesture": experimental.query_head_gesture,
+            "voice_assistant": experimental.query_voice_assistant,
         }
         for key, fn in queries.items():
             self.worker.submit(f"feature:{key}", lambda fn=fn: fn(self.worker.client))
@@ -567,8 +684,19 @@ class MainWindow(QMainWindow):
         self.extra_states[key] = value
         if key == "info":
             for label in ("设备名称", "固件版本"):
-                self.info_labels[label].setText(str(value.get(label) or "—"))
-            self.info_labels["机身颜色"].setText(str(value.get("颜色") or "—"))
+                self.info_labels[label].value.setText(str(value.get(label) or "—"))
+            self.info_labels["机身颜色"].value.setText(str(value.get("颜色") or "—"))
+        elif key == "codec":
+            self.info_labels["音频编解码"].value.setText(str(value.get("编解码器") or "—"))
+        elif key == "connection_mode":
+            self.info_labels["连接模式"].value.setText(str(value.get("模式") or "—"))
+        elif key == "bgm":
+            self.probe_labels["BGM 模式"].value.setText(
+                f"{value['onoff_text']} · {value['room_text']}")
+        elif key == "head_gesture":
+            self.probe_labels["头部手势"].value.setText(str(value.get("text") or "—"))
+        elif key == "voice_assistant":
+            self.probe_labels["语音助手"].value.setText(str(value.get("text") or "—"))
         elif key == "volume":
             slider = self.feature_controls["volume"]
             slider.blockSignals(True)
@@ -580,6 +708,8 @@ class MainWindow(QMainWindow):
             if idx >= 0:
                 self.voice_combo.setCurrentIndex(idx)
             self.voice_combo.setEnabled(value.get("音量") is not None)
+            self.info_labels["语音提示音量"].value.setText(
+                str(value.get("音量标签") or value.get("音量") or "—"))
             self._building = False
         elif key == "upmix":
             self._building = True
@@ -590,8 +720,7 @@ class MainWindow(QMainWindow):
         elif key == "wearing_status":
             self.wearing_state.setText(value["状态"])
         elif key == "multipoint":
-            names = "、".join(f"{d['名称'] or d['mac']}（{d['mac']}）" for d in value["设备"])
-            self.multi_state.setText(f"{value['数量']} 台：{names}")
+            self._render_multipoint(value)
         elif key == "poweroff":
             self._building = True
             idx = self.power_combo.findData(value["时段一代码"])
@@ -604,6 +733,21 @@ class MainWindow(QMainWindow):
             toggle.setChecked(value["开启"])
             toggle.blockSignals(False)
         self.lbl_extra_state.setText("已读取耳机支持的设置")
+
+    def _render_multipoint(self, value):
+        while self.multi_list.count():
+            item = self.multi_list.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        devices = value.get("设备") or []
+        self.multi_state.setText(f"耳机记住 {len(devices)} 台设备")
+        for dev in devices:
+            self.multi_list.addWidget(DeviceRow(
+                dev.get("名称") or "未命名设备",
+                dev.get("mac") or "—",
+                CODEC_NAMES.get(dev.get("codec"), "—"),
+            ))
 
     def _play(self, action):
         if self.worker.client.connected:
@@ -648,11 +792,11 @@ class MainWindow(QMainWindow):
             self.art.set_image(filename)
             self._last_image_color = color
             self._log("INFO", f"设备颜色代码 0x{color:02X} · {name}")
-        self.info_labels["设备名称"].setText(self.model)
+        self.info_labels["设备名称"].value.setText(self.model)
         if color is None:
-            self.info_labels["机身颜色"].setText("耳机未返回颜色信息")
+            self.info_labels["机身颜色"].value.setText("耳机未返回颜色信息")
         else:
-            self.info_labels["机身颜色"].setText(COLOURS.get(color, ("未知", "未知"))[1])
+            self.info_labels["机身颜色"].value.setText(COLOURS.get(color, ("未知", "未知"))[1])
 
     def refresh_battery(self):
         if self.worker.client.connected:
@@ -779,5 +923,5 @@ def main() -> int:
     app.setApplicationName("Sound Connect")
     win = MainWindow()
     win.show()
-    win._log("INFO", acrylic_status(win))
+    win._log("INFO", win._backdrop_status)
     return app.exec()

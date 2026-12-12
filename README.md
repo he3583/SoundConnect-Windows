@@ -3,7 +3,7 @@
 索尼耳机（WH-1000XM6 / XM5）的 Windows 端控制程序。官方 **Sound Connect** 只有 Android / iOS
 版本，本项目直接通过蓝牙 **Classic RFCOMM** 连接耳机的 Sony 私有 Tandem v2 协议，
 在 Windows 上实现电量、降噪 / 环境音、等化器、播放控制、DSEE 等设置。
-浅色半透明界面，首页按耳机实际返回的型号与颜色显示官方产品图。
+无边框毛玻璃界面（深色 / 浅色 / 跟随系统），首页按耳机实际返回的型号与颜色显示官方产品图。
 
 ![Sound Connect for Windows](docs/screenshots/home.png)
 
@@ -19,11 +19,24 @@
 - 播放 / 暂停 / 上一曲 / 下一曲、耳机音量
 - 摘戴自动播放、Speak-to-Chat、DSEE
 - Table 2 语音提示音量（五档，读写后回读确认）
+- 官方 App 未暴露的只读项：连接模式、BGM 模式、头部手势、语音助手、多点连接设备列表
 - 图形界面（PySide6）+ 命令行（`--cli`，支持 `--json` 便于脚本调用）
+
+### 界面
+
+- 无系统标题栏，自绘标题栏（可拖动、双击最大化、一键切主题）
+- 深色 / 浅色 / 跟随系统三种外观，侧边栏左下可直接切换，选择会记住
+- 卡片与侧边栏均为毛玻璃：实时模糊背景、高光上沿、柔和投影
+- 侧边栏按钮为液态玻璃：平时近乎全透明、边缘有折射；按下像果冻一样压扁并回弹
+- 耳机模型在连接成功后从下方缓缓升起并微微旋转，由虚到实，再缓慢浮动
 
 | 等化器 | 更多功能 |
 |---|---|
 | ![EQ](docs/screenshots/eq.png) | ![更多功能](docs/screenshots/features.png) |
+
+| 声音控制 | 设备与日志 |
+|---|---|
+| ![声音控制](docs/screenshots/noise.png) | ![日志](docs/screenshots/log.png) |
 
 ## 运行
 
@@ -82,7 +95,11 @@ python -m pip install pyinstaller
 
 - 已在 **WH-1000XM6**（协议回复 `30 32`）上完整实测；XM5 的 6 段 EQ 分支已实现但未实机验证。
 - XM4 及更早的 V1 协议（`10 00` / `66 02` / `56 01`）未接入。
-- 多点连接管理、固件更新、按键自定义未实现；自动关机在 XM6 上写入后读回不变，未提供该开关。
+- 固件更新未实现。官方 3.1.5 升级包为 secureboot 加密，密钥在耳机主控侧，第三方无法解密；
+  XM6 走 MTK/Airoha FOTA 而非 Tandem FOTA，刷写链路未实机验证，因此本项目**只提供检查与设置，不刷机**。
+- 按键 / 触摸自定义未实现：XM6 能力表未声明 `ASSIGNABLE_SETTING`，`F6 03` 的回复每次都变，无法解析。
+- 音频编解码（`14 02`）在 XM6 上不响应，界面会显示「耳机未响应」。
+- 自动关机在 XM6 上写入后读回不变，暂未提供该开关（已知 `0x10` 实为「取下耳机后关闭」，真关闭是 `0x11`）。
 - 同一时间只能有一个进程持有 RFCOMM 连接，残留实例会导致 `WSA 10048`。
 
 ## 免责声明
@@ -97,6 +114,8 @@ python -m pip install pyinstaller
 Unofficial Windows client for Sony headphones (Sound Connect ships only on Android/iOS).
 Talks to the Sony **Tandem v2** protocol over Bluetooth Classic **RFCOMM**, providing
 battery status, ANC / ambient sound control (with voice focus and auto-ambient on XM6),
-and a 10-band equalizer, via a PySide6 GUI or a scriptable `--cli` / `--json` mode.
-Tested on WH-1000XM6. Not affiliated with Sony.
+and a 10-band equalizer, via a frameless frosted-glass PySide6 GUI (dark / light / system)
+or a scriptable `--cli` / `--json` mode. It also reads settings the official app never
+surfaces: connection mode, BGM mode, head gesture, voice assistant and the multipoint list.
+Firmware updates are intentionally not implemented. Tested on WH-1000XM6. Not affiliated with Sony.
 

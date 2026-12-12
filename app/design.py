@@ -1,21 +1,29 @@
-"""Shared visual language: warm porcelain, ink and Sony blue."""
+"""Shared visual language: frosted glass, ink and Sony blue, light and dark.
+
+Colours are no longer constants.  ``INK``/``BLUE``/... stay for callers that
+only need an icon colour at build time, but anything that repaints must read
+``THEME.theme`` so a light/dark switch needs no widget rebuild.
+"""
+
+from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (
-    QApplication, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
-    QSizePolicy, QVBoxLayout, QWidget,
-)
+from PySide6.QtWidgets import QApplication, QLabel
 
-INK = "#1D2733"
-MUTED = "#738092"
+from .backdrop import GlassSurface
+from .theme import THEME, pill_colors, stylesheet
+
+# Build-time defaults; live values come from THEME.theme.
+INK = "#15202D"
+MUTED = "#69788C"
 BLUE = "#1677FF"
-BLUE_DARK = "#075ED1"
+BLUE_DARK = "#0A5FD6"
 TEAL = "#36BBAA"
-BORDER = "#DCE4ED"
+BORDER = "#D8E1EC"
 
 
 def asset_path(*parts: str) -> str:
@@ -24,8 +32,15 @@ def asset_path(*parts: str) -> str:
     return str(base / "assets" / Path(*parts))
 
 
-def svg_icon(name: str, color: str = INK, size: int = 20) -> QIcon:
-    source = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{ICONS[name]}</svg>'''
+def svg_icon(name: str, color: str | None = None, size: int = 20) -> QIcon:
+    """Render an ICONS entry; ``color`` defaults to the live theme ink."""
+    if color is None:
+        color = THEME.theme.ink
+    source = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+        f'stroke="{color}" stroke-width="1.7" stroke-linecap="round" '
+        f'stroke-linejoin="round">{ICONS[name]}</svg>'
+    )
     pix = QPixmap(size * 2, size * 2)
     pix.fill(Qt.transparent)
     renderer = QSvgRenderer(source.encode())
@@ -52,130 +67,54 @@ ICONS = {
     "shield": '<path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z"/><path d="m9 12 2 2 4-5"/>',
     "ambient": '<path d="M3 12h3m3-6v12m6-12v12m3-9v6m3-3h.1"/>',
     "headphones": '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="12" width="4" height="8" rx="2"/><rect x="17" y="12" width="4" height="8" rx="2"/>',
+    "moon": '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>',
+    "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M19 5l-1.5 1.5M6.5 17.5 5 19"/>',
+    "phone": '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
+    "ear": '<path d="M7 9a5 5 0 0 1 10 0c0 3-3 4-3 7a3 3 0 0 1-6 0"/><path d="M10 9a2 2 0 0 1 4 0"/>',
+    "wave": '<path d="M3 12h2m3-7v14m4-11v8m4-12v16m4-9v2"/>',
 }
 
 
-class Card(QWidget):
+class Card(GlassSurface):
+    """Frosted card.  Signature kept: Card(title, subtitle, padding)."""
+
     def __init__(self, title: str = "", subtitle: str = "", padding: int = 20):
-        super().__init__()
-        self.setObjectName("Card")
-        self.setAttribute(Qt.WA_StyledBackground)
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(28)
-        shadow.setOffset(0, 4)
-        shadow.setColor(QColor(44, 69, 99, 18))
-        self.setGraphicsEffect(shadow)
-        self.layout = QVBoxLayout(self)
-        self.layout.setContentsMargins(padding, padding, padding, padding)
-        self.layout.setSpacing(12)
-        if title:
-            row = QHBoxLayout()
-            labels = QVBoxLayout()
-            labels.setSpacing(4)
-            heading = QLabel(title)
-            heading.setObjectName("CardTitle")
-            labels.addWidget(heading)
-            if subtitle:
-                sub = QLabel(subtitle)
-                sub.setObjectName("Muted")
-                sub.setWordWrap(True)
-                labels.addWidget(sub)
-            row.addLayout(labels, 1)
-            self.layout.addLayout(row)
-            self.header = row
-        else:
-            self.header = None
+        super().__init__(padding=padding, radius=20, title=title, subtitle=subtitle)
 
 
 class Pill(QLabel):
+    """Status chip: idle / busy / ok / error, coloured by the live theme."""
+
     def __init__(self, text: str = ""):
         super().__init__(text)
         self.setObjectName("Pill")
         self.setAlignment(Qt.AlignCenter)
+        self._state = "idle"
 
+    def set_state(self, state: str, text: str) -> None:
+        self._state = state
+        self.setText(text)
+        colors = pill_colors(state)
+        if colors is None:
+            self.setStyleSheet("")
+        else:
+            bg, fg = colors
+            self.setStyleSheet(f"background:{bg};color:{fg};")
 
-class Toggle(QWidget):
-    from PySide6.QtCore import Signal
-    toggled = Signal(bool)
-
-    def __init__(self, text: str, detail: str = ""):
-        super().__init__()
-        self.checked = False
-        self.setCursor(Qt.PointingHandCursor)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 4, 0, 4)
-        texts = QVBoxLayout()
-        texts.setSpacing(3)
-        title = QLabel(text)
-        title.setObjectName("BodyStrong")
-        texts.addWidget(title)
-        if detail:
-            desc = QLabel(detail)
-            desc.setObjectName("Muted")
-            desc.setWordWrap(True)
-            texts.addWidget(desc)
-        row.addLayout(texts, 1)
-        self.track = QLabel()
-        self.track.setFixedSize(44, 26)
-        self.knob = QLabel(self.track)
-        self.knob.setFixedSize(20, 20)
-        self.knob.setStyleSheet("background:white;border-radius:10px;")
-        row.addWidget(self.track)
-        self.setChecked(False)
-
-    def setChecked(self, checked: bool) -> None:
-        self.checked = checked
-        self.track.setStyleSheet(
-            f"background:{BLUE if checked else '#CBD4DF'};border-radius:13px;"
-        )
-        self.knob.move(21 if checked else 3, 3)
-
-    def mouseReleaseEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton:
-            self.setChecked(not self.checked)
-            self.toggled.emit(self.checked)
-        super().mouseReleaseEvent(event)
+    def restyle(self) -> None:
+        """Re-apply the current state after a theme switch."""
+        self.set_state(self._state, self.text())
 
 
 def apply_fonts(app: QApplication) -> None:
-    font = QFont("Microsoft YaHei UI", 9)
+    font = QFont("Segoe UI Variable Text")
     font.setStyleStrategy(QFont.PreferAntialias)
     app.setFont(font)
 
 
-STYLE = f"""
-* {{ font-family: 'Microsoft YaHei UI', 'Segoe UI'; color: {INK}; }}
-QMainWindow, QWidget#AppRoot {{ background: #EEF3F9; }}
-QWidget {{ outline: none; }}
-QLabel {{ background: transparent; }}
-QLabel#Muted {{ color: {MUTED}; font-size: 12px; }}
-QLabel#BodyStrong {{ font-size: 13px; font-weight: 600; }}
-QLabel#CardTitle {{ font-size: 16px; font-weight: 650; }}
-QLabel#PageTitle {{ font-size: 27px; font-weight: 700; letter-spacing: -.5px; }}
-QLabel#Eyebrow {{ color: {BLUE}; font-size: 11px; font-weight: 700; letter-spacing: 1.4px; }}
-QLabel#Pill {{ background: #E7F5F1; color: #168675; border-radius: 10px; padding: 4px 9px; font-size: 11px; font-weight: 600; }}
-QWidget#Card {{ background: rgba(255,255,255,158); border: 1px solid rgba(255,255,255,205); border-radius: 18px; }}
-QPushButton {{ background: #F0F4F8; border: 1px solid transparent; border-radius: 10px; padding: 9px 15px; font-size: 12px; font-weight: 600; }}
-QPushButton:hover {{ background: #E6EEF8; }}
-QPushButton:pressed {{ background: #D9E5F2; }}
-QPushButton#Primary {{ background: {BLUE}; color: white; padding: 11px 22px; }}
-QPushButton#Primary:hover {{ background: {BLUE_DARK}; }}
-QPushButton:disabled {{ color: #9AA7B6; background: #EDF1F5; }}
-QComboBox {{ background: #F3F6FA; border: 1px solid {BORDER}; border-radius: 9px; padding: 8px 12px; min-height: 20px; }}
-QComboBox::drop-down {{ border: none; width: 28px; }}
-QComboBox QAbstractItemView {{ background: white; border: 1px solid {BORDER}; selection-background-color: #E9F2FF; selection-color: {INK}; padding: 5px; }}
-QSlider::groove:horizontal {{ height: 5px; background: #DFE7F0; border-radius: 3px; }}
-QSlider::sub-page:horizontal {{ background: {BLUE}; border-radius: 3px; }}
-QSlider::handle:horizontal {{ background: white; border: 1px solid #D1DCE8; width: 18px; height: 18px; margin: -7px 0; border-radius: 9px; }}
-QSlider::groove:vertical {{ width: 5px; background: #DFE7F0; border-radius: 3px; }}
-QSlider::sub-page:vertical {{ background: {BLUE}; border-radius: 3px; }}
-QSlider::handle:vertical {{ background: white; border: 1px solid #C7D5E6; width: 18px; height: 18px; margin: 0 -7px; border-radius: 9px; }}
-QScrollArea {{ background: transparent; border: none; }}
-QScrollArea > QWidget > QWidget {{ background: transparent; }}
-QScrollBar:vertical {{ background: transparent; width: 6px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: #C6D2DF; border-radius: 3px; min-height: 30px; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
-QLineEdit, QTextEdit {{ background: white; border: 1px solid {BORDER}; border-radius: 9px; padding: 8px; selection-background-color: #CFE3FF; }}
-QToolTip {{ background: {INK}; color: white; border: none; padding: 5px; }}
-"""
+def style() -> str:
+    """Global QSS for the live theme."""
+    return stylesheet(THEME.theme)
 
+
+STYLE = style()
