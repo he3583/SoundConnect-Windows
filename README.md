@@ -1,0 +1,97 @@
+# SoundConnect for Windows
+
+索尼耳机（WH-1000XM6 / XM5）的 Windows 端控制程序。官方 **Sound Connect** 只有 Android / iOS
+版本，本项目直接通过蓝牙 **Classic RFCOMM** 连接耳机的 Sony 私有 Tandem v2 协议，
+在 Windows 上实现电量、降噪 / 环境音、等化器的读取与设置。
+
+![降噪页](docs/screenshots/noise.png)
+
+## 功能
+
+- 自动发现已配对并已连接的 Sony 耳机（也可手动指定 MAC）
+- 电量 / 充电状态（充电中、已充满）
+- 降噪 / 环境音 / 关闭三种状态，环境音强度 1–20
+- 专注人声（Voice Focus）
+- XM6 自动环境音与灵敏度
+- 10 段等化器（XM6）读写，内置预设与手动 / 自定义槽
+- 图形界面（PySide6）+ 命令行（`--cli`，支持 `--json` 便于脚本调用）
+
+| 等化器 | 连接日志 |
+|---|---|
+| ![EQ](docs/screenshots/eq.png) | ![日志](docs/screenshots/log.png) |
+
+## 运行
+
+### 直接用打包好的 exe
+
+从 [Releases](../../releases) 下载 `SoundConnect.exe`，双击运行。
+
+> **路径要求**：PyInstaller onefile 版本在含中文（非 ASCII）的目录下解包会失败
+> （`Could not create temporary directory`）。请放在纯英文路径，例如 `C:\SoundConnectApp\`。
+> 如果必须放在中文目录，请使用目录版（`SoundConnect-onedir.zip`）。
+
+### 从源码运行
+
+```powershell
+python -m pip install -r requirements.txt
+python main.py
+```
+
+需要 Python 3.10+（开发环境为 3.14）与 Windows 10/11，耳机须先在系统设置中完成配对并连接。
+
+### 命令行
+
+```powershell
+python main.py --cli                 # 查看型号 / 电量 / 降噪 / EQ
+python main.py --cli --json          # JSON 输出
+python main.py --cli --set-mode nc   # 降噪
+python main.py --cli --set-mode ambient --level 14
+python main.py --cli --set-mode off
+python main.py --cli --eq-preset 0xA1
+python main.py --cli --address AA:BB:CC:DD:EE:FF   # 指定设备
+```
+
+## 构建
+
+```powershell
+python -m pip install pyinstaller
+.\build.ps1        # 单文件 -> build_dist\SoundConnect.exe
+.\build_onedir.ps1 # 目录版 -> build_dist_onedir\SoundConnect\
+```
+
+## 协议
+
+逆向自官方 APK（`soundconnect.apk` 13-0-2）+ 实机验证，完整笔记见
+[`开发文档/协议笔记.md`](开发文档/协议笔记.md)。要点：
+
+| 项 | 值 |
+|---|---|
+| 传输 | RFCOMM，服务 UUID `956C7B26-D49A-4BA8-B03F-B17D393CB6E2`（V2） |
+| 帧 | `3E \| type \| seq \| len(4,BE) \| payload \| sum8 \| 3C`，`3C/3D/3E` 转义为 `3D 2C/2D/2E` |
+| 初始化 | `00 00` → `01 00 03 00 30 32 00 00`（连接后等约 0.5s） |
+| 电量 | `22 00` → `23 00 <电量> <充电状态>` |
+| 降噪 | 查询 `66 <subtype>`；写入 `68 <subtype> 01 ...` |
+| 等化器 | 查询 `56 00` → `57 00 ...`；写入 `58 00/04 ...` |
+
+## 已知限制
+
+- 已在 **WH-1000XM6**（协议回复 `30 32`）上完整实测；XM5 的 6 段 EQ 分支已实现但未实机验证。
+- XM4 及更早的 V1 协议（`10 00` / `66 02` / `56 01`）未接入。
+- 音量、播放控制、多点连接管理、固件更新未实现（后两者有风险，不打算做）。
+- 同一时间只能有一个进程持有 RFCOMM 连接，残留实例会导致 `WSA 10048`。
+
+## 免责声明
+
+非官方项目，与 Sony 无任何关联。协议信息来自对官方客户端的协议分析与自有设备的实测，
+仅供学习与个人使用；请自行承担使用风险。
+
+---
+
+### English
+
+Unofficial Windows client for Sony headphones (Sound Connect ships only on Android/iOS).
+Talks to the Sony **Tandem v2** protocol over Bluetooth Classic **RFCOMM**, providing
+battery status, ANC / ambient sound control (with voice focus and auto-ambient on XM6),
+and a 10-band equalizer, via a PySide6 GUI or a scriptable `--cli` / `--json` mode.
+Tested on WH-1000XM6. Not affiliated with Sony.
+

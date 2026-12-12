@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+_tmp/
+build_dist/
+build_dist_onedir/
+build/
+dist/
+*.spec
+.venv/
+*.log
+# 工作区内部协作文件（含本机路径），不随仓库发布
+AGENTS.md
+CHANGELOG.md
+
+
