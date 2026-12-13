@@ -94,6 +94,7 @@ class MainWindow(QMainWindow):
         self.devices: list[BtDevice] = []
         self.device: Optional[BtDevice] = None
         self.model = ""
+        self.is_v1 = False
         self.noise = sony_mdr.NoiseState()
         self.eq = sony_mdr.EqState()
         self.extra_states = {}
@@ -818,13 +819,14 @@ class MainWindow(QMainWindow):
 
     def _setup_model_ui(self):
         is_xm6 = "XM6" in self.model.upper()
+        self.is_v1 = self.worker.client.protocol == "v1"
         self.chk_auto.setVisible(is_xm6)
         self._building = True
         self.combo_preset.clear()
         allowed = (0x00, 0x30, 0x31, 0x32, 0x33, 0xA0, 0xA1, 0xA2) if is_xm6 else (0x00, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0xA0, 0xA1, 0xA2)
         for code in allowed:
             self.combo_preset.addItem(PRESET_NAMES.get(code, f"0x{code:02X}"), code)
-        if not is_xm6 and len(self.eq_widget.sliders) != 6:
+        if (not is_xm6 or self.is_v1) and len(self.eq_widget.sliders) != 6:
             parent_layout = self.eq_widget.parentWidget().layout()
             parent_layout.removeWidget(self.eq_widget)
             self.eq_widget.deleteLater()
@@ -835,8 +837,8 @@ class MainWindow(QMainWindow):
     def _render_noise(self):
         self._control_loading = True
         st = self.noise
-        self.btn_nc.setChecked(bool(st.total_on) and st.mode == 0)
-        self.btn_amb.setChecked(bool(st.total_on) and st.mode == 1)
+        self.btn_nc.setChecked(bool(st.total_on) and st.mode == 0 and not st.wind)
+        self.btn_amb.setChecked(bool(st.total_on) and st.mode == 1 and not st.wind)
         self.btn_off.setChecked(not st.total_on)
         for toggle, checked in ((self.chk_voice, st.voice), (self.chk_auto, st.auto_ambient)):
             toggle.blockSignals(True)
@@ -846,7 +848,7 @@ class MainWindow(QMainWindow):
         self.slider_level.setValue(max(1, min(20, st.level)))
         self.slider_level.blockSignals(False)
         self.lbl_level.setText(str(max(1, min(20, st.level))))
-        self.lbl_noise_state.setText(f"当前状态  ·  {st.label}" + (f"  ·  环境音 {st.level}" if st.total_on and st.mode else ""))
+        self.lbl_noise_state.setText(f"当前状态  ·  {st.label}" + (f"  ·  环境音 {st.level}" if st.total_on and st.mode and not st.wind else ""))
         idx = self.sens_combo.findData(st.sensitivity)
         if idx >= 0:
             self.sens_combo.setCurrentIndex(idx)
@@ -905,6 +907,9 @@ class MainWindow(QMainWindow):
         if not self.worker.client.connected:
             return
         preset = self.combo_preset.currentData()
+        if self.is_v1:
+            # V1 has no custom slots: the preset field is always 0xFF.
+            preset = 0xFF
         if preset not in (0xA0, 0xA1, 0xA2):
             preset = 0xA0
         values = self.eq_widget.get_values()
